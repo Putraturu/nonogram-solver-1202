@@ -12,12 +12,10 @@ import { probe, search, verify, lineSolve, UNKNOWN, FILLED, EMPTY } from './nono
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// Wall budget: the grader holds one execution to 60 s on possibly slower hardware;
-// plan ~20 s of solving here and always keep a safety margin.
-const TOTAL_MS = 20_000;
-const WORK_PER_MS = 30; // conservative: measured ~47 line-solves/ms on the dev box
-
-const t0 = Date.now();
+// Work budget: the grader holds one execution to 60 s on possibly slower hardware;
+// measure ~47 line-solves/ms on the dev box -> 600k units ≈ 13 s. Work units are
+// deterministic, so two runs of this program produce identical answers.
+const TOTAL_WORK = 600_000;
 const ids = readdirSync(I).sort();
 const jobs = ids.map((id) => ({ id, puzzle: readPuzzle(readFileSync(join(I, id, 'puzzle.txt'), 'utf8')) }));
 
@@ -34,27 +32,26 @@ for (const job of jobs) {
   }
 }
 
-// Phase 2: equal slices, smallest instances first.
+// Phase 2: equal slices of the deterministic work budget, smallest instances first.
 unsolved.sort((a, b) => (a.puzzle.width * a.puzzle.height) - (b.puzzle.width * b.puzzle.height));
+let workLeft = TOTAL_WORK;
 for (let i = 0; i < unsolved.length; i++) {
   const job = unsolved[i];
-  const left = TOTAL_MS - (Date.now() - t0);
-  if (left <= 200) break;
-  const slice = Math.max(150, Math.floor(left / (unsolved.length - i)));
-  const deadline = Date.now() + slice;
-  const budget = slice * WORK_PER_MS;
-  // resume probing from the stalled grid with a bounded budget
-  const pr = probe(job.puzzle, job.grid, budget);
-  if (pr.status !== 'solved' && Date.now() < deadline) {
+  if (workLeft <= 5_000) break;
+  const slice = Math.max(20_000, Math.floor(workLeft / (unsolved.length - i)));
+  // resume probing from the stalled grid with a bounded, deterministic budget
+  const pr = probe(job.puzzle, job.grid, slice);
+  workLeft -= slice;
+  if (pr.status === 'solved') continue;
+  if (workLeft > 5_000) {
     const sr = search(job.puzzle, {
       limit: 1,
-      budget: Math.max(0, Math.floor((deadline - Date.now()) * WORK_PER_MS)),
+      budget: workLeft,
       probing: true,
       start: job.grid,
     });
+    workLeft -= Math.min(workLeft, sr.work ?? 0);
     if (sr.solutions.length > 0) job.grid = sr.solutions[0];
-  } else if (pr.status === 'solved') {
-    // probe solved it in place
   }
 }
 
